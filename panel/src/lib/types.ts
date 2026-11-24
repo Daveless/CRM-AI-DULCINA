@@ -36,6 +36,21 @@ export interface Conversation {
   last_inbound_at: string | null;
   last_outbound_at: string | null;
   unread_count: number;
+  current_attribution_id: string | null;
+  created_at: string;
+}
+
+export interface LeadAttribution {
+  id: string;
+  conversation_id: string;
+  customer_id: string | null;
+  source_type: string | null;
+  source_id: string | null;
+  source_url: string | null;
+  headline: string | null;
+  body: string | null;
+  media_type: string | null;
+  ctwa_clid: string | null;
   created_at: string;
 }
 
@@ -122,6 +137,76 @@ export interface Payment {
   amount_declared: number | null;
   amount_verified: number | null;
   status: "en_revision" | "verificado" | "rechazado";
+  created_at: string;
+}
+
+export interface TemplateComponent {
+  type: "HEADER" | "BODY" | "FOOTER" | "BUTTONS";
+  format?: string;
+  text?: string;
+  buttons?: { type: string; text: string; url?: string }[];
+}
+
+export interface WhatsAppTemplate {
+  id: string;
+  meta_id: string | null;
+  name: string;
+  language: string;
+  category: "UTILITY" | "MARKETING" | "AUTHENTICATION";
+  status: string;
+  components: TemplateComponent[];
+  quality_score: string | null;
+  rejected_reason: string | null;
+  updated_at: string;
+}
+
+export interface Automation {
+  id: string;
+  name: string;
+  enabled: boolean;
+  trigger_stage: FunnelStage;
+  delay_minutes: number;
+  template_id: string;
+  variable_map: string[];
+  only_if_still_in_stage: boolean;
+  created_at: string;
+}
+
+export interface AutomationRun {
+  id: string;
+  automation_id: string;
+  conversation_id: string;
+  origin: "etapa" | "masivo";
+  scheduled_at: string;
+  status: "pendiente" | "procesando" | "enviado" | "omitido" | "error";
+  skip_reason: string | null;
+  error: string | null;
+  processed_at: string | null;
+  created_at: string;
+}
+
+export interface StageEventRule {
+  id: string;
+  stage: FunnelStage;
+  event_name: string;
+  enabled: boolean;
+}
+
+export interface MetaEvent {
+  id: string;
+  conversation_id: string;
+  order_id: string | null;
+  rule_id: string | null;
+  attribution_id: string | null;
+  event_name: string;
+  status: "pendiente_datos" | "enviado" | "descartado" | "error";
+  suggested_value: number | null;
+  value: number | null;
+  currency: string | null;
+  custom_data: Record<string, unknown>;
+  ctwa_clid: string | null;
+  sent_at: string | null;
+  error: string | null;
   created_at: string;
 }
 

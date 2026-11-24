@@ -11,6 +11,7 @@ import {
   verifySignature,
   verifyWebhookChallenge,
   parseWebhook,
+  type TemplateUpdate,
 } from "../_shared/whatsapp-gateway.ts";
 import { serviceClient } from "../_shared/supabase-client.ts";
 import { runOrchestrator, ESCALATION_TEMPLATES } from "../_shared/orchestrator.ts";
@@ -111,10 +112,38 @@ async function handleInboundMessage(msg: any) {
     throw insertError;
   }
 
-  await supabase
-    .from("conversations")
-    .update({ last_inbound_at: new Date().toISOString(), unread_count: conversation.unread_count + 1 })
-    .eq("id", conversation.id);
+  const conversationUpdate: Record<string, unknown> = {
+    last_inbound_at: new Date().toISOString(),
+    unread_count: conversation.unread_count + 1,
+  };
+
+  // Tracking de anuncios: cada referral es un toque nuevo y pasa a ser la
+  // atribución vigente del ciclo de venta. Un fallo aquí no debe frenar la
+  // atención al cliente.
+  if (msg.referral) {
+    const r = msg.referral;
+    const { data: attribution, error: attributionError } = await supabase
+      .from("lead_attributions")
+      .insert({
+        conversation_id: conversation.id,
+        customer_id: customer.id,
+        message_id: savedMessage.id,
+        source_type: r.sourceType ?? null,
+        source_id: r.sourceId ?? null,
+        source_url: r.sourceUrl ?? null,
+        headline: r.headline ?? null,
+        body: r.body ?? null,
+        media_type: r.mediaType ?? null,
+        ctwa_clid: r.ctwaClid ?? null,
+        raw: r.raw,
+      })
+      .select("id")
+      .single();
+    if (attributionError) console.error("attribution_insert_failed", attributionError);
+    else conversationUpdate.current_attribution_id = attribution.id;
+  }
+
+  await supabase.from("conversations").update(conversationUpdate).eq("id", conversation.id);
 
   if (conversation.mode === "humano") {
     // Chat pausado (operador al control o escalación abierta): solo se guarda.
@@ -207,6 +236,15 @@ async function handleStatus(status: { waMessageId: string; status: string }) {
   await supabase.from("messages").update({ status: status.status }).eq("wa_message_id", status.waMessageId);
 }
 
+async function handleTemplateUpdate(u: TemplateUpdate) {
+  const patch: Record<string, unknown> = {};
+  if (u.status) patch.status = u.status;
+  if (u.status) patch.rejected_reason = u.reason ?? null;
+  if (u.qualityScore) patch.quality_score = u.qualityScore;
+  if (Object.keys(patch).length === 0) return;
+  await supabase.from("whatsapp_templates").update(patch).eq("meta_id", u.metaId);
+}
+
 Deno.serve(async (req: Request) => {
   if (req.method === "GET") {
     const challenge = verifyWebhookChallenge(new URL(req.url).searchParams);
@@ -247,9 +285,10 @@ Deno.serve(async (req: Request) => {
   // Responder rápido y procesar; sin cola separada en este prototipo, el
   // volumen esperado es bajo (sección 7.2, simplificado).
   const payload = JSON.parse(rawBody);
-  const { messages, statuses } = parseWebhook(payload);
+  const { messages, statuses, templateUpdates } = parseWebhook(payload);
 
   try {
+    for (const update of templateUpdates) await handleTemplateUpdate(update);
     for (const status of statuses) await handleStatus(status);
     for (const message of messages) await handleInboundMessage(message);
     await supabase.from("webhook_events").update({ status: "done", processed_at: new Date().toISOString() }).eq(

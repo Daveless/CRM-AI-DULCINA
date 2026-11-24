@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import { supabase } from "../lib/supabase";
-import type { Conversation, Message } from "../lib/types";
+import { FUNCTIONS_URL, functionHeaders, supabase } from "../lib/supabase";
+import type { Conversation, LeadAttribution, Message } from "../lib/types";
+import ContactDetail from "./ContactDetail";
 
-const FUNCTIONS_URL = `${import.meta.env.VITE_SUPABASE_URL}/functions/v1`;
 
 interface Props {
   selectedId: string | null;
@@ -18,6 +18,8 @@ const SENDER_STYLE: Record<string, { align: "flex-start" | "flex-end"; bg: strin
 
 export default function ChatView({ selectedId, onSelect }: Props) {
   const [conversations, setConversations] = useState<Conversation[]>([]);
+  const [attributions, setAttributions] = useState<Record<string, LeadAttribution>>({});
+  const [showContact, setShowContact] = useState(false);
   const [messages, setMessages] = useState<Message[]>([]);
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
@@ -30,7 +32,17 @@ export default function ChatView({ selectedId, onSelect }: Props) {
         .from("conversations")
         .select("*")
         .order("last_inbound_at", { ascending: false, nullsFirst: false });
-      setConversations((data as Conversation[]) ?? []);
+      const convs = (data as Conversation[]) ?? [];
+      setConversations(convs);
+      const ids = convs.map((c) => c.current_attribution_id).filter((id): id is string => !!id);
+      if (ids.length) {
+        const { data: attrs } = await supabase.from("lead_attributions").select("*").in("id", ids);
+        const map: Record<string, LeadAttribution> = {};
+        for (const a of (attrs as LeadAttribution[]) ?? []) map[a.id] = a;
+        setAttributions(map);
+      } else {
+        setAttributions({});
+      }
     }
     loadConversations();
     const channel = supabase
@@ -79,7 +91,7 @@ export default function ChatView({ selectedId, onSelect }: Props) {
     try {
       const res = await fetch(`${FUNCTIONS_URL}/operator-send`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: await functionHeaders(),
         body: JSON.stringify({ conversationId: selectedId, text: draft.trim() }),
       });
       const json = await res.json();
@@ -127,6 +139,7 @@ export default function ChatView({ selectedId, onSelect }: Props) {
               {c.mode === "humano" ? "🙋 humano" : "🤖 bot"} · {c.funnel_stage}
               {c.unread_count > 0 && <span style={{ color: "#dc2626", marginLeft: 6 }}>● {c.unread_count}</span>}
             </div>
+            <AdBadge attribution={c.current_attribution_id ? attributions[c.current_attribution_id] : undefined} />
           </div>
         ))}
       </div>
@@ -146,10 +159,19 @@ export default function ChatView({ selectedId, onSelect }: Props) {
               }}
             >
               <div>
-                <strong>{selected.wa_id}</strong>
+                <strong
+                  onClick={() => setShowContact((v) => !v)}
+                  title="Ver detalle del contacto"
+                  style={{ cursor: "pointer", color: "#2563eb", textDecoration: "underline" }}
+                >
+                  {selected.wa_id}
+                </strong>
                 <span style={{ marginLeft: 8, fontSize: 12, color: "#64748b" }}>
                   {selected.funnel_stage} · {selected.state}
                 </span>
+                <AdBadge
+                  attribution={selected.current_attribution_id ? attributions[selected.current_attribution_id] : undefined}
+                />
               </div>
               {selected.mode === "humano" ? (
                 <button onClick={resumeBot} style={btnStyle("#16a34a")}>
@@ -194,6 +216,25 @@ export default function ChatView({ selectedId, onSelect }: Props) {
           </>
         )}
       </div>
+
+      {selected && showContact && (
+        <ContactDetail key={selected.id} conversation={selected} onClose={() => setShowContact(false)} />
+      )}
+    </div>
+  );
+}
+
+function AdBadge({ attribution }: { attribution?: LeadAttribution }) {
+  if (!attribution) {
+    return <div style={{ fontSize: 10.5, color: "#94a3b8", marginTop: 2 }}>Orgánico</div>;
+  }
+  const label = attribution.headline || (attribution.source_id ? `Anuncio ${attribution.source_id}` : attribution.source_type);
+  return (
+    <div
+      title={`ad_id: ${attribution.source_id ?? "—"}\nctwa_clid: ${attribution.ctwa_clid ?? "—"}\n${attribution.source_url ?? ""}`}
+      style={{ fontSize: 10.5, color: "#7c3aed", marginTop: 2, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}
+    >
+      📣 {label}
     </div>
   );
 }

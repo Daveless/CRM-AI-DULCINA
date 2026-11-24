@@ -4,9 +4,11 @@ import { FUNNEL_STAGES, STAGE_LABELS, type Conversation } from "../lib/types";
 
 interface Props {
   onOpenChat: (conversationId: string) => void;
+  // Vista predefinida activa (submenú lateral); sin filtro se muestran todas.
+  filter?: (c: Conversation) => boolean;
 }
 
-export default function KanbanBoard({ onOpenChat }: Props) {
+export default function KanbanBoard({ onOpenChat, filter }: Props) {
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [dragOverStage, setDragOverStage] = useState<string | null>(null);
@@ -54,7 +56,7 @@ export default function KanbanBoard({ onOpenChat }: Props) {
       )}
       <div style={{ display: "flex", gap: 12, overflowX: "auto" }}>
         {FUNNEL_STAGES.map((stage) => {
-          const cards = conversations.filter((c) => c.funnel_stage === stage);
+          const cards = conversations.filter((c) => c.funnel_stage === stage && (!filter || filter(c)));
           return (
             <div
               key={stage}

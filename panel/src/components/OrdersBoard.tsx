@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { supabase } from "../lib/supabase";
+import { FUNCTIONS_URL, functionHeaders, supabase } from "../lib/supabase";
 import {
   ORDER_STATUSES,
   ORDER_STATUS_LABELS,
@@ -9,12 +9,10 @@ import {
 } from "../lib/types";
 import CreateOrderModal from "./CreateOrderModal";
 
-const FUNCTIONS_URL = `${import.meta.env.VITE_SUPABASE_URL}/functions/v1`;
-
 async function callOrderAction(orderId: string | null, action: string, payload?: unknown) {
   const res = await fetch(`${FUNCTIONS_URL}/order-actions`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: await functionHeaders(),
     body: JSON.stringify({ orderId, action, payload }),
   });
   const json = await res.json();

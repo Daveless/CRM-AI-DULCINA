@@ -5,6 +5,7 @@
 // contenedor de Postgres no tiene ruta de red limpia hacia el edge-runtime
 // local).
 import { serviceClient } from "../_shared/supabase-client.ts";
+import { withOperatorAuth } from "../_shared/auth.ts";
 
 const supabase = serviceClient();
 
@@ -71,7 +72,7 @@ async function fetchAllProducts(): Promise<WooProduct[]> {
   return products;
 }
 
-Deno.serve(async () => {
+Deno.serve(withOperatorAuth(async (req: Request) => {
   const { data: run, error: runInsertError } = await supabase
     .from("catalog_sync_runs")
     .insert({ status: "running" })
@@ -145,4 +146,4 @@ Deno.serve(async () => {
       .eq("id", run.id);
     return new Response(JSON.stringify({ ok: false, error: String(err) }), { status: 500 });
   }
-});
+}));

@@ -303,7 +303,98 @@ cierras la terminal. Para que esto sobreviva sin tu laptop prendida:
    # subir el contenido de panel/dist/
    ```
 
-10. **Pendiente antes de un piloto con clientes reales**: autenticación
-    del panel (Supabase Auth + RLS) — a propósito fuera de alcance por
-    ahora — y las plantillas de WhatsApp aprobadas por Meta para mensajes
-    fuera de la ventana de 24h (saldo, foto de entrega).
+10. **Crear los operadores** (no hay registro público): Studio →
+    Authentication → Add user (marcar "Auto confirm"), o
+    `SUPABASE_URL=https://<project-ref>.supabase.co SUPABASE_SERVICE_ROLE_KEY=... node scripts/create-operator.mjs correo clave`.
+    En Authentication → URL Configuration, poner la URL pública del panel
+    como Site URL (los enlaces de "olvidé mi contraseña" vuelven ahí) y
+    desactivar "Allow new users to sign up".
+
+11. **Pendiente antes de un piloto con clientes reales**: las plantillas de
+    WhatsApp aprobadas por Meta para mensajes fuera de la ventana de 24h
+    (saldo, foto de entrega).
+
+## Autenticación
+
+- **Panel:** exige iniciar sesión (Supabase Auth, correo + contraseña, con
+  "¿Olvidaste tu contraseña?"). Sin registro público (`enable_signup = false`).
+- **Base de datos** (`20261124000007_auth_rls.sql`): RLS en todas las tablas
+  con la política `operadores_todo` (cualquier usuario autenticado es
+  operador con acceso completo). La llave anon no puede leer, escribir ni
+  ejecutar RPCs; `contact_stats` corre con `security_invoker`. **Toda tabla
+  nueva debe habilitar RLS y crear su política**, o el panel no podrá verla.
+- **Edge Functions** (`_shared/auth.ts`, `withOperatorAuth`): las funciones
+  del panel exigen la sesión del operador; aceptan también la service role
+  key para pg_cron/scripts. `whatsapp-webhook` sigue público (protegido por
+  la firma HMAC de Meta).
+- **Local:** crear un operador con
+  `$env:SUPABASE_URL="http://127.0.0.1:54321"; $env:SUPABASE_SERVICE_ROLE_KEY="<SERVICE_ROLE_KEY de npx supabase status -o env>"; node scripts/create-operator.mjs operador@dulcina.test 'una-clave-larga'`.
+
+## Marketing: anuncios, plantillas, automatizaciones y eventos
+
+Migraciones `20261124000001`–`20261124000006`. Pantallas nuevas en el
+panel (sidebar → Marketing / Sistema).
+
+| Módulo | Qué hace | Piezas |
+|---|---|---|
+| Tracking de anuncios | Guarda el `referral` de cada mensaje que llega desde un anuncio Click-to-WhatsApp; la conversación apunta al último toque del ciclo de venta y el pedido lo hereda al registrarse | `lead_attributions`, `conversations.current_attribution_id`, `orders.attribution_id`, webhook |
+| Anuncios | Monto ganado, cobrado, gasto, ROAS y costo por lead por anuncio (+ fila Orgánico) | `ad_performance(from, to)`, `ads`, `ad_insights_daily`, función `ads-sync` |
+| Detalle de contacto | Clic en el número del chat: ventas, interacciones, origen, pedidos, historial del embudo, plantillas y eventos | vista `contact_stats` |
+| Plantillas | Crear/sincronizar/eliminar plantillas; estado en vivo por webhook | `whatsapp_templates`, función `templates` |
+| Automatizaciones | "Al entrar a la etapa X, esperar N y enviar la plantilla Y" + envío masivo | `automations`, `automation_runs`, función `automation-runner` |
+| Eventos de conversión | Reglas por etapa; el operador completa valor/moneda y se envía a Meta (CAPI para Business Messaging) | `stage_event_rules`, `meta_events`, función `meta-events` |
+| Límites de uso | Nivel y calidad del número, conversaciones iniciadas (24 h), cuota de la Marketing API | `api_usage_snapshots`, `ads-sync` acción `usage` |
+
+**Secretos nuevos** (además de los del paso 4):
+```bash
+npx supabase secrets set WABA_ID=...
+# Opcionales (si no se definen, se descubren con el token y se cachean en app_settings):
+#   META_AD_ACCOUNT_ID=act_...   -> si no, todas las cuentas activas de GET /me/adaccounts
+#   META_DATASET_ID=...          -> si no, GET/POST /{WABA_ID}/dataset
+#   META_TEST_EVENT_CODE=TEST123 -> solo mientras se prueba en Events Manager
+```
+- `WABA_ID`: WhatsApp Manager → Configuración de la cuenta.
+- La pantalla **Límites de uso → Conexión con Meta** verifica token, WABA,
+  dataset, cuentas publicitarias y permisos.
+- `scripts/meta-permission-tests.mjs` hace una llamada por permiso para la
+  sección *Testing* del App Dashboard (cada prueba vale 30 días).
+- El token del usuario del sistema (`WHATSAPP_ACCESS_TOKEN`) debe tener además
+  `ads_read` y `whatsapp_business_manage_events`, y acceso a la cuenta publicitaria.
+
+**Desplegar las funciones nuevas:**
+```bash
+for f in templates automation-runner meta-events ads-sync; do
+  npx supabase functions deploy $f --no-verify-jwt
+done
+```
+
+**Suscripciones del webhook:** además de `messages`, suscribir
+`message_template_status_update` y `message_template_quality_update`
+(misma llamada del paso 7 con `fields=messages,message_template_status_update,message_template_quality_update`).
+
+**pg_cron (solo en el proyecto desplegado):**
+```sql
+-- Las funciones exigen autenticación: pg_cron usa la service role key,
+-- guardada en Vault (Database → Vault) con el nombre service_role_key.
+select cron.schedule('automation-runner', '* * * * *', $$
+  select net.http_post(url := 'https://<project-ref>.supabase.co/functions/v1/automation-runner',
+    headers := jsonb_build_object('Content-Type', 'application/json',
+      'Authorization', 'Bearer ' || (select decrypted_secret from vault.decrypted_secrets where name = 'service_role_key')),
+    body := '{}'::jsonb);
+$$);
+select cron.schedule('ads-sync-daily', '30 10 * * *', $$
+  select net.http_post(url := 'https://<project-ref>.supabase.co/functions/v1/ads-sync',
+    headers := jsonb_build_object('Content-Type', 'application/json',
+      'Authorization', 'Bearer ' || (select decrypted_secret from vault.decrypted_secrets where name = 'service_role_key')),
+    body := '{"action":"sync","payload":{"days":3}}'::jsonb);
+$$);
+```
+(El `catalog-sync` del paso 8 necesita el mismo encabezado `Authorization`.)
+En local, usar los botones "Procesar ahora" (Automatizaciones) y
+"Sincronizar gasto con Meta" (Anuncios).
+
+**Probar el tracking sin gastar en anuncios:** enviar al webhook local un
+payload firmado cuyo mensaje incluya
+`"referral": {"source_type":"ad","source_id":"120000000000001","headline":"Prueba","ctwa_clid":"ARAkLk..."}`;
+debe aparecer una fila en `lead_attributions`, el badge del anuncio en el
+chat, y al entregar el pedido, el monto en la pantalla Anuncios.

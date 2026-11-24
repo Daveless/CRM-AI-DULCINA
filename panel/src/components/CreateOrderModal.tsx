@@ -1,9 +1,7 @@
 import { useEffect, useState } from "react";
-import { supabase } from "../lib/supabase";
+import { FUNCTIONS_URL, functionHeaders, supabase } from "../lib/supabase";
 import type { Product } from "../lib/types";
 import { btnStyle } from "./OrdersBoard";
-
-const FUNCTIONS_URL = `${import.meta.env.VITE_SUPABASE_URL}/functions/v1`;
 
 interface Props {
   onClose: () => void;
@@ -43,7 +41,7 @@ export default function CreateOrderModal({ onClose, onCreated }: Props) {
       const deliveryDeadline = new Date(`${deliveryDate}T${deliveryTime}:00-05:00`).toISOString();
       const res = await fetch(`${FUNCTIONS_URL}/order-actions`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: await functionHeaders(),
         body: JSON.stringify({
           action: "create_manual",
           payload: {
