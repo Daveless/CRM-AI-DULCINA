@@ -4,6 +4,7 @@
 // sistema: el modelo no redacta estos mensajes).
 import { sendText } from "../_shared/whatsapp-gateway.ts";
 import { serviceClient } from "../_shared/supabase-client.ts";
+import { withCors } from "../_shared/cors.ts";
 
 const supabase = serviceClient();
 
@@ -217,7 +218,7 @@ async function actionCreateManual(payload: {
   return { orderCode };
 }
 
-Deno.serve(async (req: Request) => {
+Deno.serve(withCors(async (req: Request) => {
   if (req.method !== "POST") return new Response("method_not_allowed", { status: 405 });
 
   try {
@@ -262,4 +263,4 @@ Deno.serve(async (req: Request) => {
   } catch (err) {
     return new Response(JSON.stringify({ ok: false, error: String(err) }), { status: 500 });
   }
-});
+}));
