@@ -1,0 +1,64 @@
+# Compila el panel (panel/) y publica el resultado en la rama deploy-crm.
+# Hostinger despliega esa rama automáticamente en public_html/crm
+# (https://crm.dulcinachocolates.com). La rama deploy-crm solo contiene los
+# archivos compilados: no la edites a mano, se reescribe en cada corrida.
+#
+# Requiere dos secretos del repo (Settings -> Secrets and variables -> Actions):
+#   VITE_SUPABASE_URL       https://<project-ref>.supabase.co
+#   VITE_SUPABASE_ANON_KEY  anon key del proyecto en la nube
+name: Deploy panel (crm.dulcinachocolates.com)
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - "panel/**"
+      - ".github/workflows/deploy-crm.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: deploy-crm
+  cancel-in-progress: true
+
+jobs:
+  build-and-publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: panel/package-lock.json
+
+      - name: Instalar dependencias
+        working-directory: panel
+        run: npm ci
+
+      - name: Compilar
+        working-directory: panel
+        env:
+          VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
+          VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
+        run: |
+          if [ -z "$VITE_SUPABASE_URL" ] || [ -z "$VITE_SUPABASE_ANON_KEY" ]; then
+            echo "::error::Faltan los secretos VITE_SUPABASE_URL y/o VITE_SUPABASE_ANON_KEY en el repo"
+            exit 1
+          fi
+          npm run build
+
+      - name: Publicar en la rama deploy-crm
+        working-directory: panel/dist
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          git init -q -b deploy-crm
+          git config user.name "github-actions[bot]"
+          git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -q -m "Panel compilado desde ${GITHUB_SHA}"
+          git push -f "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" deploy-crm
