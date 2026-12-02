@@ -4,11 +4,11 @@
 // el panel").
 import { sendText } from "../_shared/whatsapp-gateway.ts";
 import { serviceClient } from "../_shared/supabase-client.ts";
-import { withCors } from "../_shared/cors.ts";
+import { withOperatorAuth } from "../_shared/auth.ts";
 
 const supabase = serviceClient();
 
-Deno.serve(withCors(async (req: Request) => {
+Deno.serve(withOperatorAuth(async (req: Request) => {
   if (req.method !== "POST") return new Response("method_not_allowed", { status: 405 });
 
   try {

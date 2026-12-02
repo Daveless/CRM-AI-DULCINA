@@ -14,7 +14,9 @@ function graphUrl(path: string): string {
   return `https://graph.facebook.com/${GRAPH_VERSION}/${path}`;
 }
 
-async function graphFetch(path: string, init: RequestInit): Promise<any> {
+// Variante que también devuelve los encabezados (los límites de uso de la
+// Marketing API vienen en X-Business-Use-Case-Usage / X-App-Usage).
+export async function graphFetchWithHeaders(path: string, init: RequestInit): Promise<{ json: any; headers: Headers }> {
   const token = env("WHATSAPP_ACCESS_TOKEN");
   const res = await fetch(graphUrl(path), {
     ...init,
@@ -28,7 +30,15 @@ async function graphFetch(path: string, init: RequestInit): Promise<any> {
   if (!res.ok) {
     throw new Error(`graph_api_error:${res.status}:${JSON.stringify(json)}`);
   }
-  return json;
+  return { json, headers: res.headers };
+}
+
+export async function graphFetch(path: string, init: RequestInit): Promise<any> {
+  return (await graphFetchWithHeaders(path, init)).json;
+}
+
+export function requiredEnv(name: string): string {
+  return env(name);
 }
 
 export async function sendText(toWaId: string, body: string): Promise<{ waMessageId: string }> {
@@ -45,29 +55,79 @@ export async function sendText(toWaId: string, body: string): Promise<{ waMessag
   return { waMessageId: json.messages?.[0]?.id };
 }
 
+// Parámetros de texto por componente de la plantilla. `body` llena {{1}},
+// {{2}}... del cuerpo; `header` el {{1}} de un encabezado de texto.
+export interface TemplateParams {
+  header?: string[];
+  body?: string[];
+}
+
 export async function sendTemplate(
   toWaId: string,
   templateName: string,
   languageCode: string,
-  parameters: string[],
+  params: TemplateParams | string[] = {},
 ): Promise<{ waMessageId: string }> {
   const phoneNumberId = env("WHATSAPP_PHONE_NUMBER_ID");
+  const p: TemplateParams = Array.isArray(params) ? { body: params } : params;
+  const toParams = (values: string[]) => values.map((text) => ({ type: "text", text }));
+  const components: unknown[] = [];
+  if (p.header?.length) components.push({ type: "header", parameters: toParams(p.header) });
+  if (p.body?.length) components.push({ type: "body", parameters: toParams(p.body) });
+
   const json = await graphFetch(`${phoneNumberId}/messages`, {
     method: "POST",
     body: JSON.stringify({
       messaging_product: "whatsapp",
       to: toWaId,
       type: "template",
-      template: {
-        name: templateName,
-        language: { code: languageCode },
-        components: parameters.length
-          ? [{ type: "body", parameters: parameters.map((text) => ({ type: "text", text })) }]
-          : [],
-      },
+      template: { name: templateName, language: { code: languageCode }, components },
     }),
   });
   return { waMessageId: json.messages?.[0]?.id };
+}
+
+// ---- Gestión de plantillas (whatsapp_business_management) ----
+
+export async function listTemplates(): Promise<any[]> {
+  const wabaId = env("WABA_ID");
+  const all: any[] = [];
+  let path: string | null =
+    `${wabaId}/message_templates?fields=id,name,language,category,status,components,quality_score,rejected_reason&limit=100`;
+  while (path) {
+    const json = await graphFetch(path, { method: "GET" });
+    all.push(...(json.data ?? []));
+    const next: string | undefined = json.paging?.next;
+    path = next ? next.replace(/^https:\/\/graph\.facebook\.com\/v[\d.]+\//, "") : null;
+  }
+  return all;
+}
+
+export async function createTemplate(template: {
+  name: string;
+  language: string;
+  category: string;
+  components: unknown[];
+}): Promise<{ id: string; status: string; category: string }> {
+  const wabaId = env("WABA_ID");
+  return await graphFetch(`${wabaId}/message_templates`, { method: "POST", body: JSON.stringify(template) });
+}
+
+export async function deleteTemplate(name: string, metaId?: string): Promise<void> {
+  const wabaId = env("WABA_ID");
+  const qs = new URLSearchParams({ name });
+  if (metaId) qs.set("hsm_id", metaId);
+  await graphFetch(`${wabaId}/message_templates?${qs}`, { method: "DELETE" });
+}
+
+// ---- Límites de uso del número ----
+
+export async function getPhoneNumberInfo(): Promise<any> {
+  const phoneNumberId = env("WHATSAPP_PHONE_NUMBER_ID");
+  return await graphFetch(
+    `${phoneNumberId}?fields=display_phone_number,verified_name,quality_rating,messaging_limit_tier,throughput,name_status`,
+    { method: "GET" },
+  );
 }
 
 // La URL del medio expira a los 5 minutos y debe descargarse de inmediato (sección 7.2).
@@ -128,7 +188,36 @@ export interface InboundMessage {
   latitude?: number;
   longitude?: number;
   timestamp: string;
+  referral?: AdReferral;
   raw: unknown;
+}
+
+// Objeto `referral` que Meta adjunta cuando el cliente escribe desde un
+// anuncio Click-to-WhatsApp (o una publicación). Solo viene en el mensaje
+// que abre la conversación desde el anuncio.
+export interface AdReferral {
+  sourceType?: string;
+  sourceId?: string;
+  sourceUrl?: string;
+  headline?: string;
+  body?: string;
+  mediaType?: string;
+  ctwaClid?: string;
+  raw: unknown;
+}
+
+function parseReferral(r: any): AdReferral | undefined {
+  if (!r) return undefined;
+  return {
+    sourceType: r.source_type,
+    sourceId: r.source_id,
+    sourceUrl: r.source_url,
+    headline: r.headline,
+    body: r.body,
+    mediaType: r.media_type,
+    ctwaClid: r.ctwa_clid,
+    raw: r,
+  };
 }
 
 export interface InboundStatus {
@@ -137,19 +226,47 @@ export interface InboundStatus {
   timestamp: string;
 }
 
+// Cambios de estado/calidad de plantillas (campos de webhook
+// message_template_status_update y message_template_quality_update).
+export interface TemplateUpdate {
+  metaId: string;
+  name?: string;
+  language?: string;
+  status?: string;
+  reason?: string;
+  qualityScore?: string;
+}
+
 export interface ParsedWebhook {
   messages: InboundMessage[];
   statuses: InboundStatus[];
+  templateUpdates: TemplateUpdate[];
 }
 
 // Un payload de Meta puede traer varios entries/changes; se aplanan aquí.
 export function parseWebhook(payload: any): ParsedWebhook {
   const messages: InboundMessage[] = [];
   const statuses: InboundStatus[] = [];
+  const templateUpdates: TemplateUpdate[] = [];
 
   for (const entry of payload.entry ?? []) {
     for (const change of entry.changes ?? []) {
       const value = change.value ?? {};
+
+      if (change.field === "message_template_status_update") {
+        templateUpdates.push({
+          metaId: String(value.message_template_id),
+          name: value.message_template_name,
+          language: value.message_template_language,
+          status: value.event,
+          reason: value.reason && value.reason !== "NONE" ? value.reason : undefined,
+        });
+        continue;
+      }
+      if (change.field === "message_template_quality_update") {
+        templateUpdates.push({ metaId: String(value.message_template_id), qualityScore: value.new_quality_score });
+        continue;
+      }
 
       for (const m of value.messages ?? []) {
         const base = {
@@ -157,6 +274,7 @@ export function parseWebhook(payload: any): ParsedWebhook {
           fromWaId: m.from,
           type: m.type,
           timestamp: m.timestamp,
+          referral: parseReferral(m.referral),
           raw: m,
         };
         if (m.type === "text") {
@@ -177,5 +295,5 @@ export function parseWebhook(payload: any): ParsedWebhook {
     }
   }
 
-  return { messages, statuses };
+  return { messages, statuses, templateUpdates };
 }

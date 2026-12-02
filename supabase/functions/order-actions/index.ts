@@ -4,7 +4,7 @@
 // sistema: el modelo no redacta estos mensajes).
 import { sendText } from "../_shared/whatsapp-gateway.ts";
 import { serviceClient } from "../_shared/supabase-client.ts";
-import { withCors } from "../_shared/cors.ts";
+import { withOperatorAuth } from "../_shared/auth.ts";
 
 const supabase = serviceClient();
 
@@ -159,12 +159,16 @@ async function actionCreateManual(payload: {
     customer = data;
   }
 
-  let { data: conversation } = await supabase.from("conversations").select("id").eq("wa_id", waId).maybeSingle();
+  let { data: conversation } = await supabase
+    .from("conversations")
+    .select("id, current_attribution_id")
+    .eq("wa_id", waId)
+    .maybeSingle();
   if (!conversation) {
     const { data, error } = await supabase
       .from("conversations")
       .insert({ wa_id: waId, customer_id: customer.id })
-      .select("id")
+      .select("id, current_attribution_id")
       .single();
     if (error) throw error;
     conversation = data;
@@ -189,6 +193,7 @@ async function actionCreateManual(payload: {
       declared_sector: payload.declaredSector,
       zone_id: zoneRow?.zone_id ?? null,
       zone_needs_review: !zoneRow?.matched,
+      attribution_id: conversation.current_attribution_id ?? null,
     })
     .select("id")
     .single();
@@ -218,7 +223,7 @@ async function actionCreateManual(payload: {
   return { orderCode };
 }
 
-Deno.serve(withCors(async (req: Request) => {
+Deno.serve(withOperatorAuth(async (req: Request) => {
   if (req.method !== "POST") return new Response("method_not_allowed", { status: 405 });
 
   try {
