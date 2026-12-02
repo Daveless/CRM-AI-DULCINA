@@ -7,14 +7,10 @@
 //
 // Uso: Deno.serve(withOperatorAuth(async (req, auth) => { ... }))
 // El wrapper también responde el preflight CORS y añade los encabezados CORS
-// a todas las respuestas.
+// (solo para los orígenes permitidos en _shared/cors.ts / PANEL_ORIGINS)
+// a todas las respuestas, incluidos los 401 y 500.
 import { serviceClient } from "./supabase-client.ts";
-
-export const CORS_HEADERS: Record<string, string> = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
-  "Access-Control-Allow-Methods": "POST, OPTIONS",
-};
+import { withCors } from "./cors.ts";
 
 export interface AuthContext {
   kind: "operator" | "service";
@@ -43,24 +39,23 @@ export async function authenticate(req: Request): Promise<AuthContext | null> {
   return { kind: "operator", userId: data.user.id, email: data.user.email ?? undefined };
 }
 
-function withCors(res: Response): Response {
+function json(res: Response): Response {
+  if (res.headers.has("Content-Type")) return res;
   const headers = new Headers(res.headers);
-  for (const [k, v] of Object.entries(CORS_HEADERS)) headers.set(k, v);
-  if (!headers.has("Content-Type")) headers.set("Content-Type", "application/json");
+  headers.set("Content-Type", "application/json");
   return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
 }
 
 export function withOperatorAuth(handler: (req: Request, auth: AuthContext) => Promise<Response>) {
-  return async (req: Request): Promise<Response> => {
-    if (req.method === "OPTIONS") return new Response("ok", { headers: CORS_HEADERS });
+  return withCors(async (req: Request): Promise<Response> => {
     const auth = await authenticate(req);
     if (!auth) {
-      return withCors(new Response(JSON.stringify({ ok: false, error: "unauthorized" }), { status: 401 }));
+      return json(new Response(JSON.stringify({ ok: false, error: "unauthorized" }), { status: 401 }));
     }
     try {
-      return withCors(await handler(req, auth));
+      return json(await handler(req, auth));
     } catch (err) {
-      return withCors(new Response(JSON.stringify({ ok: false, error: String(err) }), { status: 500 }));
+      return json(new Response(JSON.stringify({ ok: false, error: String(err) }), { status: 500 }));
     }
-  };
+  });
 }

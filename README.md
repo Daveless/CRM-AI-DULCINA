@@ -294,14 +294,11 @@ cierras la terminal. Para que esto sobreviva sin tu laptop prendida:
    (Requiere las extensiones `pg_cron` y `pg_net`, activables desde
    Database → Extensions en el dashboard.)
 
-9. **Desplegar el panel** — hoy solo corre en tu `localhost:5173`.
-   Cualquier hosting estático sirve (Vercel, Netlify, Cloudflare Pages):
-   ```bash
-   cd panel
-   # cambiar panel/.env.local a la URL y anon key del proyecto real
-   npm run build
-   # subir el contenido de panel/dist/
-   ```
+9. **Desplegar el panel** — automático: cada push a `master` que toque
+   `panel/` corre `.github/workflows/deploy-crm.yml`, que compila con los
+   secretos del repo `VITE_SUPABASE_URL` y `VITE_SUPABASE_ANON_KEY` y publica
+   en la rama `deploy-crm` (Hostinger la sirve en https://crm.dulcinachocolates.com).
+   Ver "Activar autenticación en producción" para el orden correcto.
 
 10. **Crear los operadores** (no hay registro público): Studio →
     Authentication → Add user (marcar "Auto confirm"), o
@@ -327,8 +324,39 @@ cierras la terminal. Para que esto sobreviva sin tu laptop prendida:
   del panel exigen la sesión del operador; aceptan también la service role
   key para pg_cron/scripts. `whatsapp-webhook` sigue público (protegido por
   la firma HMAC de Meta).
+- **CORS:** `withOperatorAuth` usa `_shared/cors.ts`: solo responden CORS a
+  los orígenes de `PANEL_ORIGINS` (por defecto `https://crm.dulcinachocolates.com`
+  y `http://localhost:5173`). Si el panel se sirve desde otro dominio, agregarlo ahí.
 - **Local:** crear un operador con
   `$env:SUPABASE_URL="http://127.0.0.1:54321"; $env:SUPABASE_SERVICE_ROLE_KEY="<SERVICE_ROLE_KEY de npx supabase status -o env>"; node scripts/create-operator.mjs operador@dulcina.test 'una-clave-larga'`.
+
+### Activar autenticación en producción
+
+El panel publicado se compila desde `master`. **No hacer merge a `master`
+antes de desplegar el backend**: el panel nuevo pediría login sin usuarios
+creados y consultaría tablas que aún no existen. Orden:
+
+1. En `.env` (nunca se commitea): `SUPABASE_ACCESS_TOKEN` (de la cuenta dueña
+   del proyecto; Account → Access Tokens), `SUPABASE_PROJECT_REF` y
+   `SUPABASE_DB_PASSWORD`.
+2. Revisar qué se aplicará y luego aplicarlo:
+   ```bash
+   node scripts/deploy-supabase.mjs           # solo muestra el plan
+   node scripts/deploy-supabase.mjs --apply   # migraciones, secretos, funciones y Auth
+   ```
+   Aplica las migraciones pendientes (sin seed), sube como secretos las
+   variables de `.env` (excepto `SUPABASE_*` y `PANEL_DEMO_*`), despliega las 8
+   funciones, desactiva el registro público, pone
+   `https://crm.dulcinachocolates.com` como Site URL y verifica que la llave
+   anon ya no tenga acceso.
+3. Crear los operadores con `scripts/create-operator.mjs` (service role key
+   del proyecto: Project Settings → API Keys).
+4. pg_cron: guardar la service role key en Vault como `service_role_key` y
+   reprogramar `catalog-sync` (si usaba la llave anon ahora recibe 401) junto
+   con `automation-runner` y `ads-sync` (ver sección Marketing).
+5. Merge de la rama a `master` → el workflow publica el panel con login.
+6. Meta: suscribir el webhook también a `message_template_status_update` y
+   `message_template_quality_update`.
 
 ## Marketing: anuncios, plantillas, automatizaciones y eventos
 
@@ -361,12 +389,8 @@ npx supabase secrets set WABA_ID=...
 - El token del usuario del sistema (`WHATSAPP_ACCESS_TOKEN`) debe tener además
   `ads_read` y `whatsapp_business_manage_events`, y acceso a la cuenta publicitaria.
 
-**Desplegar las funciones nuevas:**
-```bash
-for f in templates automation-runner meta-events ads-sync; do
-  npx supabase functions deploy $f --no-verify-jwt
-done
-```
+**Desplegar las funciones nuevas:** `node scripts/deploy-supabase.mjs --apply`
+(ver "Activar autenticación en producción").
 
 **Suscripciones del webhook:** además de `messages`, suscribir
 `message_template_status_update` y `message_template_quality_update`
