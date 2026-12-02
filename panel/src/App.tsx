@@ -8,12 +8,14 @@ import AutomationsView from "./components/AutomationsView";
 import AdsView from "./components/AdsView";
 import EventsView from "./components/EventsView";
 import UsageView from "./components/UsageView";
+import RequirementsNotice, { type Section } from "./components/RequirementsNotice";
+import type { PanelUser } from "./components/AuthGate";
 import { supabase } from "./lib/supabase";
 import type { Conversation } from "./lib/types";
 import { FUNNEL_VIEWS, type FunnelView } from "./lib/views";
 import { Icon, PageHeader, money, type IconName } from "./ui/kit";
 
-type Tab = "funnel" | "chats" | "orders" | "ads" | "automations" | "templates" | "events" | "usage" | "config";
+type Tab = Section;
 
 const NAV: { group: string; items: { key: Tab; label: string; icon: IconName }[] }[] = [
   {
@@ -42,7 +44,7 @@ const NAV: { group: string; items: { key: Tab; label: string; icon: IconName }[]
   },
 ];
 
-export default function App({ userEmail }: { userEmail: string }) {
+export default function App({ user }: { user: PanelUser }) {
   const [tab, setTab] = useState<Tab>("funnel");
   const [funnelView, setFunnelView] = useState<FunnelView>("abiertos");
   const [collapsed, setCollapsed] = useState(false);
@@ -150,10 +152,15 @@ export default function App({ userEmail }: { userEmail: string }) {
           ))}
         </nav>
         <div className="sidebar__footer">
-          <div className="sidebar__user" title={userEmail}>
-            {userEmail}
+          <div className="sidebar__user" title={user.email}>
+            {user.email}
+            {user.preview && !collapsed && (
+              <span className="badge badge--warn" style={{ marginLeft: 6 }}>
+                Vista previa
+              </span>
+            )}
           </div>
-          <button className="nav-item" onClick={() => supabase.auth.signOut()} title={collapsed ? "Cerrar sesión" : undefined}>
+          <button className="nav-item" onClick={user.signOut} title={collapsed ? "Cerrar sesión" : undefined}>
             <Icon name="logout" size={17} />
             <span className="nav-item__label">Cerrar sesión</span>
           </button>
@@ -165,6 +172,7 @@ export default function App({ userEmail }: { userEmail: string }) {
       </aside>
 
       <main className="app-main">
+        <RequirementsNotice section={tab} preview={user.preview} />
         {tab === "funnel" && (
           <div className="page">
             <PageHeader

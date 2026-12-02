@@ -1,13 +1,23 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import type { Session } from "@supabase/supabase-js";
 import { supabase } from "../lib/supabase";
+import { PREVIEW_EMAIL, isPreviewLogin, readPreview, writePreview } from "../lib/preview";
 import { Button, Field, Icon } from "../ui/kit";
+
+export interface PanelUser {
+  email: string;
+  /** Acceso de vista previa (validado en el navegador, sin sesión de Supabase). */
+  preview: boolean;
+  signOut: () => void;
+}
 
 // Protege todo el panel: sin sesión de operador muestra el inicio de sesión.
 // No hay registro público; los operadores los crea un administrador
 // (Supabase Studio → Authentication → Add user, o scripts/create-operator.mjs).
-export default function AuthGate({ children }: { children: (session: Session) => ReactNode }) {
+// Excepción: la cuenta de vista previa de lib/preview.ts.
+export default function AuthGate({ children }: { children: (user: PanelUser) => ReactNode }) {
   const [session, setSession] = useState<Session | null>(null);
+  const [preview, setPreview] = useState(readPreview);
   const [loading, setLoading] = useState(true);
   const [recovering, setRecovering] = useState(false);
 
@@ -26,8 +36,24 @@ export default function AuthGate({ children }: { children: (session: Session) =>
 
   if (loading) return <div className="auth-page"><span className="muted">Cargando…</span></div>;
   if (recovering && session) return <NewPasswordForm onDone={() => setRecovering(false)} />;
-  if (!session) return <LoginForm />;
-  return <>{children(session)}</>;
+  if (session) {
+    return <>{children({ email: session.user.email ?? "", preview: false, signOut: () => supabase.auth.signOut() })}</>;
+  }
+  if (preview) {
+    const exit = () => {
+      writePreview(false);
+      setPreview(false);
+    };
+    return <>{children({ email: PREVIEW_EMAIL, preview: true, signOut: exit })}</>;
+  }
+  return (
+    <LoginForm
+      onPreview={() => {
+        writePreview(true);
+        setPreview(true);
+      }}
+    />
+  );
 }
 
 function AuthCard({ title, subtitle, children }: { title: string; subtitle: string; children: ReactNode }) {
@@ -52,7 +78,7 @@ function AuthCard({ title, subtitle, children }: { title: string; subtitle: stri
   );
 }
 
-function LoginForm() {
+function LoginForm({ onPreview }: { onPreview: () => void }) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
@@ -64,6 +90,11 @@ function LoginForm() {
     setBusy(true);
     setError(null);
     setInfo(null);
+    if (await isPreviewLogin(email, password)) {
+      setBusy(false);
+      onPreview();
+      return;
+    }
     const { error } = await supabase.auth.signInWithPassword({ email: email.trim(), password });
     setBusy(false);
     if (error) {

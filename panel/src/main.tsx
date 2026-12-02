@@ -7,6 +7,6 @@ import AuthGate from './components/AuthGate.tsx'
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <AuthGate>{(session) => <App userEmail={session.user.email ?? ""} />}</AuthGate>
+    <AuthGate>{(user) => <App user={user} />}</AuthGate>
   </StrictMode>,
 )
