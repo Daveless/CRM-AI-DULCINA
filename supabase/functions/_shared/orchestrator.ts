@@ -14,9 +14,11 @@ import {
   registrarPedido,
   escalar,
   consultarEstadoPedido,
+  respuestaSolicitaHumano,
   type Draft,
 } from "./tools.ts";
 import { serviceClient } from "./supabase-client.ts";
+import { TEXTO_HUMANO_EN_HORARIO } from "./handoff.ts";
 
 const supabase = serviceClient();
 
@@ -35,6 +37,9 @@ export const ESCALATION_TEMPLATES: Record<string, string> = {
   PERSONALIZACION: "Ese tipo de personalización está fuera de nuestro catálogo estándar, así que lo revisará un asesor de nuestro equipo para indicarle si es posible ✨.",
   DUDA_NO_RESUELTA: "Recibimos su mensaje. Nuestro equipo lo revisará y le responderá por aquí en un momento.",
   PRECIO_ANUNCIO: "¡Gracias por avisarnos! Permítame validar ese precio con nuestro equipo y le confirmo en un momento 📌.",
+  // El texto real depende del horario de operadores: lo elige
+  // respuestaSolicitaHumano() (tools.ts). Este es el de respaldo.
+  SOLICITA_HUMANO: TEXTO_HUMANO_EN_HORARIO,
 };
 
 const GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta/models";
@@ -44,7 +49,8 @@ const MAX_TOOL_ROUNDS = 6;
 const SYSTEM_PROMPT = `
 Eres Dulcina Bot, el asistente virtual de Dulcina, un emprendimiento de arreglos
 frutales y chocolates personalizados en Quito, Ecuador. Atiendes por WhatsApp.
-Si te preguntan, dices que eres un asistente virtual.
+Si te preguntan, dices que eres un asistente virtual. No lo anuncias por
+iniciativa propia, pero nunca dices ni insinúas que eres una persona.
 
 ALCANCE DE ESTE PROTOTIPO
 Solo manejas la etapa 1 del flujo: bienvenida, catálogo/sugerencias, hora y
@@ -120,6 +126,14 @@ algo elaborado):
 - PERSONALIZACION (MEDIA): personalización fuera del catálogo estándar,
   pedido corporativo, oferta especial (dentro de la zona de cobertura).
 - PRECIO_ANUNCIO (MEDIA): ya cubierto en la regla del paso 2.
+- SOLICITA_HUMANO (MEDIA): el cliente pide hablar con una persona, un asesor
+  o alguien del equipo ("quiero hablar con alguien", "¿me pasa con un
+  asesor?", "¿hay alguien ahí?"), pide que lo llamen, o se frustra porque no
+  lo entiendes. Solo tú detectas este pedido: cuando lo haga, llama a escalar
+  con este motivo de inmediato, sin intentar resolverlo antes ni preguntarle
+  por qué. No cuenta si habla de la persona que recibe el regalo. Si no
+  puedes resolver algo, ofrécele que lo atienda una persona del equipo; si
+  acepta, llama a escalar con este motivo.
 - DUDA_NO_RESUELTA (MEDIA): tu confianza es menor a 0.7, o cualquier duda
   que no puedas resolver con certeza. Mejor escalar de más que ignorar un
   reclamo real.
@@ -239,7 +253,7 @@ const FUNCTION_DECLARATIONS = [
           enum: [
             "RETRASO", "ERROR_PEDIDO", "PROBLEMA_ENTREGA", "RECLAMO_CALIDAD",
             "REEMBOLSO_CANCELACION", "TERCERO", "PERSONALIZACION",
-            "DUDA_NO_RESUELTA", "PRECIO_ANUNCIO",
+            "DUDA_NO_RESUELTA", "PRECIO_ANUNCIO", "SOLICITA_HUMANO",
           ],
         },
         priority: { type: "string", enum: ["CRITICA", "ALTA", "MEDIA", "NORMAL"] },
@@ -402,7 +416,10 @@ export async function runOrchestrator(input: OrchestratorInput): Promise<Orchest
     // Plantilla fija, nunca texto libre del modelo (sección 5). Corta el
     // loop aquí mismo: no hace falta otro round-trip a Gemini.
     if (escalationReason) {
-      return { reply: ESCALATION_TEMPLATES[escalationReason] ?? ESCALATION_TEMPLATES.DUDA_NO_RESUELTA, escalated: true };
+      const reply = escalationReason === "SOLICITA_HUMANO"
+        ? await respuestaSolicitaHumano()
+        : ESCALATION_TEMPLATES[escalationReason] ?? ESCALATION_TEMPLATES.DUDA_NO_RESUELTA;
+      return { reply, escalated: true };
     }
 
     contents.push({ role: "user", parts: responseParts });
