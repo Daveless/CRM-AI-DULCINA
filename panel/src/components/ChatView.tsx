@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { FUNCTIONS_URL, functionHeaders, supabase } from "../lib/supabase";
 import type { Conversation, LeadAttribution, Message } from "../lib/types";
 import ContactDetail from "./ContactDetail";
+import { attentionLabel, needsAttention } from "../lib/attention";
 
 
 interface Props {
@@ -83,6 +84,9 @@ export default function ChatView({ selectedId, onSelect }: Props) {
   }, [messages]);
 
   const selected = conversations.find((c) => c.id === selectedId) ?? null;
+  // Los chats que esperan a una persona van primero (sort es estable: el
+  // resto conserva el orden por último mensaje).
+  const sortedConversations = [...conversations].sort((a, b) => Number(needsAttention(b)) - Number(needsAttention(a)));
 
   async function sendMessage() {
     if (!selectedId || !draft.trim()) return;
@@ -104,12 +108,12 @@ export default function ChatView({ selectedId, onSelect }: Props) {
     }
   }
 
+  // Devuelve el chat al bot y marca resueltas sus escalaciones (resume_bot).
   async function resumeBot() {
     if (!selectedId) return;
-    await supabase
-      .from("conversations")
-      .update({ mode: "bot", paused_at: null, pause_reason: null })
-      .eq("id", selectedId);
+    setError(null);
+    const { error } = await supabase.rpc("resume_bot", { p_conversation_id: selectedId });
+    if (error) setError(error.message);
   }
 
   async function takeControl() {
@@ -123,7 +127,7 @@ export default function ChatView({ selectedId, onSelect }: Props) {
   return (
     <div style={{ display: "flex", height: "100%" }}>
       <div style={{ width: 260, borderRight: "1px solid #e2e8f0", overflowY: "auto" }}>
-        {conversations.map((c) => (
+        {sortedConversations.map((c) => (
           <div
             key={c.id}
             onClick={() => onSelect(c.id)}
@@ -139,6 +143,9 @@ export default function ChatView({ selectedId, onSelect }: Props) {
               {c.mode === "humano" ? "🙋 humano" : "🤖 bot"} · {c.funnel_stage}
               {c.unread_count > 0 && <span style={{ color: "#dc2626", marginLeft: 6 }}>● {c.unread_count}</span>}
             </div>
+            {needsAttention(c) && (
+              <div style={{ fontSize: 11, color: "#dc2626", fontWeight: 600, marginTop: 2 }}>⚠ {attentionLabel(c)}</div>
+            )}
             <AdBadge attribution={c.current_attribution_id ? attributions[c.current_attribution_id] : undefined} />
           </div>
         ))}
@@ -172,6 +179,11 @@ export default function ChatView({ selectedId, onSelect }: Props) {
                 <AdBadge
                   attribution={selected.current_attribution_id ? attributions[selected.current_attribution_id] : undefined}
                 />
+                {needsAttention(selected) && (
+                  <div style={{ fontSize: 12, color: "#dc2626", fontWeight: 600, marginTop: 2 }}>
+                    ⚠ {attentionLabel(selected)}
+                  </div>
+                )}
               </div>
               {selected.mode === "humano" ? (
                 <button onClick={resumeBot} style={btnStyle("#16a34a")}>
