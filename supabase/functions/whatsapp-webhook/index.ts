@@ -21,6 +21,20 @@ const supabase = serviceClient();
 
 const TERCERO_TEMPLATE = "Gracias por su mensaje. Una persona de nuestro equipo le escribirá por aquí en un momento.";
 
+// Respuesta fija al cliente (nunca texto del modelo), registrada en el chat.
+async function enviarMensajeFijo(conversationId: string, waId: string, body: string) {
+  const { waMessageId } = await sendText(waId, body);
+  await supabase.from("messages").insert({
+    conversation_id: conversationId,
+    wa_message_id: waMessageId ?? null,
+    direction: "out",
+    sender_type: "bot",
+    msg_type: "text",
+    body,
+  });
+  await supabase.from("conversations").update({ last_outbound_at: new Date().toISOString() }).eq("id", conversationId);
+}
+
 async function sha256Hex(bytes: Uint8Array): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", bytes);
   return Array.from(new Uint8Array(digest)).map((b) => b.toString(16).padStart(2, "0")).join("");
@@ -157,15 +171,7 @@ async function handleInboundMessage(msg: any) {
     const esTercero = await detectarTercero(msg.fromWaId, customer.id);
     if (esTercero) {
       await escalar(conversation.id, "TERCERO", "ALTA", "Mensaje de un receptor que no es el comprador.", msg.text ?? "", undefined, undefined, "regla");
-      const { waMessageId } = await sendText(msg.fromWaId, TERCERO_TEMPLATE);
-      await supabase.from("messages").insert({
-        conversation_id: conversation.id,
-        wa_message_id: waMessageId ?? null,
-        direction: "out",
-        sender_type: "bot",
-        msg_type: "text",
-        body: TERCERO_TEMPLATE,
-      });
+      await enviarMensajeFijo(conversation.id, msg.fromWaId, TERCERO_TEMPLATE);
       return;
     }
 
@@ -195,24 +201,39 @@ async function handleInboundMessage(msg: any) {
       .from("conversations")
       .update({ mode: "humano", paused_at: new Date().toISOString(), pause_reason: "DUDA_NO_RESUELTA" })
       .eq("id", conversation.id);
-    const { error: escalationError } = await supabase.from("escalations").upsert(
-      {
-        conversation_id: conversation.id,
-        reason: "DUDA_NO_RESUELTA",
-        priority: "MEDIA",
-        summary: `Fallo del orquestador: ${String(err)}`,
-        detected_by: "sistema",
-      },
-      { onConflict: "conversation_id,reason", ignoreDuplicates: true },
-    );
-    if (escalationError) console.error("escalation_insert_failed", escalationError);
+    try {
+      await escalar(
+        conversation.id,
+        "DUDA_NO_RESUELTA",
+        "MEDIA",
+        `Fallo del orquestador: ${String(err)}`,
+        msg.text ?? "",
+        undefined,
+        undefined,
+        "sistema",
+      );
+    } catch (escalationError) {
+      console.error("escalation_insert_failed", escalationError);
+    }
 
     try {
-      await sendText(msg.fromWaId, ESCALATION_TEMPLATES.DUDA_NO_RESUELTA);
+      await enviarMensajeFijo(conversation.id, msg.fromWaId, ESCALATION_TEMPLATES.DUDA_NO_RESUELTA);
     } catch (sendErr) {
       console.error("fixed_message_send_failed", sendErr);
     }
     return;
+  }
+
+  // Gemini puede tardar de segundos a minutos. Si mientras tanto un operador
+  // tomó el control o el cliente pidió una persona en otro mensaje, no se
+  // envía la respuesta del bot. Si fue este mismo turno el que escaló, sí se
+  // envía: es la plantilla fija del motivo.
+  if (!orchestratorResult.escalated) {
+    const { data: fresh } = await supabase.from("conversations").select("mode").eq("id", conversation.id).single();
+    if (fresh?.mode === "humano") {
+      console.log("bot_reply_skipped_human_mode", conversation.id);
+      return;
+    }
   }
 
   const { waMessageId } = await sendText(msg.fromWaId, orchestratorResult.reply);
