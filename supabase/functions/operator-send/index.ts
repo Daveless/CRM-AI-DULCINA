@@ -45,6 +45,14 @@ Deno.serve(withOperatorAuth(async (req: Request) => {
       })
       .eq("id", conv.id);
 
+    // El operador ya respondió: las escalaciones abiertas del chat quedan
+    // reconocidas (se resuelven al pulsar "Reanudar bot").
+    await supabase
+      .from("escalations")
+      .update({ status: "reconocida" })
+      .eq("conversation_id", conv.id)
+      .eq("status", "abierta");
+
     return new Response(JSON.stringify({ ok: true, waMessageId }), { status: 200 });
   } catch (err) {
     return new Response(JSON.stringify({ ok: false, error: String(err) }), { status: 500 });
