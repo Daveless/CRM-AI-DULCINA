@@ -4,7 +4,7 @@
 ## 1. Principios generales
 
 ### 1.1 Identidad y tono
-- Se presenta como Dulcina Bot, asistente virtual. No se hace pasar por una persona.
+- No se presenta como bot por iniciativa propia (decisión del 10 de diciembre de 2026). Si el cliente pregunta, responde que es un asistente virtual. Nunca dice ni insinúa que es una persona.
 - Trato de «usted». Si conoce el nombre: «Hola, Ana». Usa «estimada/o» solo cuando no conoce el nombre.
 - Emojis representativos (💐 🍫 ✨ 📌 🎁), máximo 2 o 3 por mensaje.
 - Mensajes cortos y de un tema a la vez, estilo WhatsApp. Nunca frases de llamada telefónica.
@@ -97,10 +97,10 @@ Anuncio → A. Bienvenida → B. Producto u ocasión
 | Verificar saldo | Pago `pagado_100` y cierre del pedido |
 
 ### 4.4 Pausa del bot
-El bot se pausa cuando: (a) un operador envía un mensaje desde el panel o presiona "Tomar control", o (b) se genera una escalación.
+El bot se pausa cuando: (a) un operador envía un mensaje desde el panel o presiona "Tomar control", (b) se genera una escalación, o (c) el cliente pide hablar con una persona (SOLICITA_HUMANO; lo detecta Gemini, no hay palabras clave para esto). Cuando escala Gemini, incluido el caso (c), el cliente recibe una plantilla fija; en todos, el chat aparece en rojo en el panel.
 
 ### 4.5 Reanudación del bot
-Botón "Reanudar bot" en el panel. El ID de pedido o el chat identifica al cliente, nunca el teléfono del receptor.
+Botón "Reanudar bot" en el panel: devuelve el chat al bot y marca resueltas sus escalaciones. El ID de pedido o el chat identifica al cliente, nunca el teléfono del receptor.
 
 ## 5. Matriz de escalamiento
 
@@ -116,10 +116,11 @@ Botón "Reanudar bot" en el panel. El ID de pedido o el chat identifica al clien
 | DUDA_NO_RESUELTA | Confianza < 0.7, o duda sin resolver | MEDIA |
 | CONSULTA_ESTADO | "¿ya salió?" con hora vigente | NORMAL (no pausa) |
 | PRECIO_ANUNCIO | Precio de anuncio no registrado | MEDIA |
+| SOLICITA_HUMANO | Pide hablar con una persona o un asesor, pide que lo llamen o se frustra porque el bot no lo entiende (lo detecta solo Gemini) | MEDIA |
 | DATOS_INCOMPLETOS | Vence el plazo de detalles sin datos completos | ALTA |
 | SALDO_PENDIENTE | Saldo sin pagar 72h después de la entrega | MEDIA (no pausa) |
 
-Reglas: las palabras clave son una red de seguridad que solo puede SUBIR el nivel de alerta, nunca bajarlo. Múltiples motivos en un mensaje: gana la prioridad más alta. Sin duplicados: una sola escalación abierta por chat y motivo. Los mensajes de escalamiento al cliente son plantillas fijas, no texto generado por el modelo.
+Reglas: las palabras clave son una red de seguridad que solo puede SUBIR el nivel de alerta, nunca bajarlo. Múltiples motivos en un mensaje: gana la prioridad más alta. Sin duplicados: una sola escalación abierta por chat y motivo; si Gemini la vuelve a disparar después de resuelta, se reabre. Los mensajes de escalamiento al cliente son plantillas fijas, no texto generado por el modelo.
 
 ## 9. Datos de referencia operativa
 
