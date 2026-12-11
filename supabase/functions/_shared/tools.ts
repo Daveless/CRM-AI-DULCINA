@@ -2,6 +2,7 @@
 // del prototipo: bienvenida, producto/sugerencias, hora+sector, abono y registro.
 // El modelo nunca calcula fechas, totales ni decide zonas: todo pasa por aquí.
 import { serviceClient } from "./supabase-client.ts";
+import { respuestaTraspaso } from "./handoff.ts";
 
 const supabase = serviceClient();
 
@@ -104,6 +105,10 @@ export async function registrarPedido(conversationId: string): Promise<{ orderCo
   return { orderCode: data as string };
 }
 
+// Abre la escalación (o la reabre si ya estaba resuelta, subiendo la
+// prioridad si llega una mayor) y pausa el bot, todo en la función SQL
+// open_escalation (migración 20261210000002). Devuelve true si la escalación
+// es nueva o reabierta.
 export async function escalar(
   conversationId: string,
   reason: string,
@@ -113,26 +118,35 @@ export async function escalar(
   confidence?: number,
   orderId?: string,
   detectedBy: "llm" | "regla" | "sistema" = "llm",
-) {
-  const { error } = await supabase.from("escalations").upsert(
-    {
-      conversation_id: conversationId,
-      order_id: orderId ?? null,
-      reason,
-      priority,
-      summary,
-      customer_text: customerText,
-      confidence,
-      detected_by: detectedBy,
-    },
-    { onConflict: "conversation_id,reason", ignoreDuplicates: true },
-  );
+): Promise<boolean> {
+  const { data, error } = await supabase.rpc("open_escalation", {
+    p_conversation_id: conversationId,
+    p_reason: reason,
+    p_priority: priority,
+    p_summary: summary,
+    p_customer_text: customerText,
+    p_confidence: confidence ?? null,
+    p_order_id: orderId ?? null,
+    p_detected_by: detectedBy,
+  });
   if (error) throw error;
+  return data === true;
+}
 
-  await supabase
-    .from("conversations")
-    .update({ mode: "humano", paused_at: new Date().toISOString(), pause_reason: reason })
-    .eq("id", conversationId);
+// Horario de operadores según business_hours (hora de Guayaquil). Si la
+// consulta falla se asume fuera de horario, así el texto no promete una
+// respuesta inmediata.
+export async function esHorarioOperadores(): Promise<boolean> {
+  const { data, error } = await supabase.rpc("is_operator_hours");
+  if (error) {
+    console.error("is_operator_hours_failed", error);
+    return false;
+  }
+  return data === true;
+}
+
+export async function respuestaSolicitaHumano(): Promise<string> {
+  return respuestaTraspaso(await esHorarioOperadores());
 }
 
 const PRIORITY_RANK: Record<string, number> = { NORMAL: 0, MEDIA: 1, ALTA: 2, CRITICA: 3 };
