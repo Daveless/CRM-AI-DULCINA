@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import KanbanBoard from "./components/KanbanBoard";
 import ChatView from "./components/ChatView";
 import OrdersBoard from "./components/OrdersBoard";
@@ -13,6 +13,8 @@ import type { PanelUser } from "./components/AuthGate";
 import { supabase } from "./lib/supabase";
 import type { Conversation } from "./lib/types";
 import { FUNNEL_VIEWS, type FunnelView } from "./lib/views";
+import { needsAttention } from "./lib/attention";
+import { playAlert, unlockAudio } from "./lib/alert";
 import { Icon, PageHeader, money, type IconName } from "./ui/kit";
 
 type Tab = Section;
@@ -93,7 +95,24 @@ export default function App({ user }: { user: PanelUser }) {
   ) as Record<FunnelView, { count: number; amount: number }>;
 
   const unread = conversations.reduce((s, c) => s + (c.unread_count > 0 ? 1 : 0), 0);
-  const counts: Partial<Record<Tab, number>> = { chats: unread, events: pendingEvents };
+  // Chats que esperan a una persona (pidió una persona, reclamo, retraso...).
+  // Si hay, el contador de "Chats" los muestra en rojo en lugar de los no leídos.
+  const waiting = conversations.filter(needsAttention);
+  const counts: Partial<Record<Tab, number>> = { chats: waiting.length || unread, events: pendingEvents };
+  const waitingKey = waiting.map((c) => c.id).sort().join(",");
+
+  // Aviso cuando entra un chat nuevo que espera a una persona: título de la
+  // pestaña y un sonido corto. El navegador solo deja sonar audio después de
+  // que la persona hizo clic o tecleó en la página una vez.
+  useEffect(() => unlockAudio(), []);
+  const previousWaiting = useRef<Set<string> | null>(null);
+  useEffect(() => {
+    const ids = new Set(waitingKey ? waitingKey.split(",") : []);
+    const prev = previousWaiting.current;
+    if (prev && [...ids].some((id) => !prev.has(id))) playAlert();
+    previousWaiting.current = ids;
+    document.title = ids.size ? `(${ids.size}) Por atender · Dulcina CRM` : "Dulcina CRM";
+  }, [waitingKey]);
 
   const activeView = FUNNEL_VIEWS.find((v) => v.key === funnelView)!;
   const viewList = conversations.filter(activeView.filter);
@@ -126,7 +145,14 @@ export default function App({ user }: { user: PanelUser }) {
                   >
                     <Icon name={item.icon} size={17} />
                     <span className="nav-item__label">{item.label}</span>
-                    {!!counts[item.key] && <span className="nav-item__count">{counts[item.key]}</span>}
+                    {!!counts[item.key] && (
+                      <span
+                        className="nav-item__count"
+                        style={item.key === "chats" && waiting.length ? { background: "#dc2626", color: "#fff" } : undefined}
+                      >
+                        {counts[item.key]}
+                      </span>
+                    )}
                   </button>
                   {item.key === "funnel" && tab === "funnel" && (
                     <div className="subnav">
