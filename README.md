@@ -173,12 +173,10 @@ la app de Meta, con el mismo `WHATSAPP_VERIFY_TOKEN`.
   Supabase Auth + políticas RLS por rol (operador/admin), como describe la
   sección 7.8 del manual.
 - `escalations` usa un índice único **no parcial** en
-  `(conversation_id, reason)` porque el upsert de PostgREST no soporta
-  `ON CONFLICT` contra un índice parcial. Esto significa que, por ahora, una
-  vez creada una escalación con un motivo dado para una conversación, no se
-  puede "reabrir" con el mismo motivo. No es un problema todavía porque no
-  existe (en este prototipo) el flujo que marca una escalación como
-  `resuelta`; hay que revisarlo al construir el panel de operadores.
+  `(conversation_id, reason)`. Las escalaciones se abren con la función SQL
+  `open_escalation()` (migración `20261210000002`), que crea la fila o la
+  reabre si ya estaba resuelta (y solo sube la prioridad, nunca la baja).
+  "Reanudar bot" llama a `resume_bot()`, que las marca `resuelta`.
 - Sin debounce (3-5s) ni cola de trabajo separada (sección 7.2): cada
   webhook se procesa en línea dentro de la misma función. Aceptable para el
   volumen de prueba, no para producción.
@@ -357,6 +355,30 @@ creados y consultaría tablas que aún no existen. Orden:
 5. Merge de la rama a `master` → el workflow publica el panel con login.
 6. Meta: suscribir el webhook también a `message_template_status_update` y
    `message_template_quality_update`.
+
+## Traspaso a una persona
+
+El bot no se presenta como bot por iniciativa propia; si el cliente pregunta,
+responde que es un asistente virtual. Si el cliente pide hablar con una
+persona, el chat pasa a atención manual:
+
+- **Detección**: solo Gemini, con la herramienta `escalar` y el motivo
+  `SOLICITA_HUMANO` (instrucciones en el prompt de `orchestrator.ts`). No se
+  usan palabras clave para esto, para evitar falsos positivos.
+- **Qué pasa**: `open_escalation()` abre o reabre la escalación
+  `SOLICITA_HUMANO` y pausa el chat; el cliente recibe un texto fijo según el
+  horario de operadores (`is_operator_hours()`, tabla `business_hours`). Los
+  textos están en `handoff.ts` y deben coincidir con ese horario.
+- **Panel**: los chats que esperan a una persona aparecen primero y en rojo,
+  el contador de "Chats" se pone rojo, el título de la pestaña cambia y suena
+  un aviso (el navegador solo deja sonar audio después del primer clic en la
+  página). Al responder el operador, la escalación queda `reconocida`;
+  "Reanudar bot" la marca `resuelta`.
+- **Carrera con Gemini**: antes de enviar la respuesta del modelo, el webhook
+  vuelve a leer `mode`; si el chat pasó a humano mientras Gemini respondía,
+  no la envía.
+- **Límites del piloto**: no hay aviso fuera del panel (una persona tiene el
+  panel abierto en horario de atención) y las notas de voz no se detectan.
 
 ## Marketing: anuncios, plantillas, automatizaciones y eventos
 
